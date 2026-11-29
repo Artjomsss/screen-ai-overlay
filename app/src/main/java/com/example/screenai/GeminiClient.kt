@@ -10,7 +10,7 @@ import java.net.URL
 
 object GeminiClient {
     // Модель можно сменить на любую vision-модель Gemini
-    const val MODEL = "gemini-2.5-flash"
+    const val MODEL = "gemini-3.8-flash"
 
     private const val SYSTEM_PROMPT =
         "Ты ИИ-ассистент в оверлее поверх телефона. Тебе приходит скриншот экрана пользователя " +

@@ -47,7 +47,7 @@ val downloadTessdata by tasks.registering {
         tessLangs.forEach { lang ->
             val f = File(outDir, "$lang.traineddata")
             if (!f.exists() || f.length() == 0L) {
-                java.net.URL("https://github.com/tesseract-ocr/tessdata_fast/raw/main/$lang.traineddata")
+                URL("https://github.com/tesseract-ocr/tessdata_fast/raw/main/$lang.traineddata")
                     .openStream().use { i -> f.outputStream().use { o -> i.copyTo(o) } }
             }
         }

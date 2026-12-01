@@ -18,7 +18,7 @@ object GeminiClient {
 
     private const val SYSTEM_PROMPT =
         "Ты ИИ-ассистент в оверлее поверх телефона. Тебе приходит скриншот экрана пользователя " +
-        "и его вопрос. Отвечай кратко и по делу, на языке вопроса."
+        "или текст с него и его вопрос. Отвечай кратко и по делу, на языке вопроса."
 
     suspend fun ask(apiKey: String, question: String, screenshotJpeg: ByteArray?): String =
         withContext(Dispatchers.IO) {
@@ -41,13 +41,13 @@ object GeminiClient {
                     when {
                         code in 200..299 -> return@withContext parseAnswer(text)
                         code == 400 && thinking && text.contains("think", ignoreCase = true) -> {
-                            thinking = false   // модель не знает thinkingLevel, пробуем без него
+                            thinking = false
                             attempt--
                         }
                         code == 404 || code == 429 -> {
                             if (code == 429) quota = true
                             lastError = "Ошибка $code ($model): " + errorMessage(text)
-                            break              // сразу следующая модель
+                            break
                         }
                         code == 500 || code == 503 -> {
                             lastError = "Ошибка $code ($model): " + errorMessage(text)

@@ -60,6 +60,8 @@ class OverlayService : Service() {
     private lateinit var input: EditText
     private lateinit var panelParams: WindowManager.LayoutParams
     private var panelAttached = false
+    private lateinit var modeBtn: Button
+    private val recognizer by lazy { TextRecognizer(applicationContext) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -154,6 +156,13 @@ class OverlayService : Service() {
         }
         val ask = Button(this).apply { text = "Спросить"; setOnClickListener { ask() } }
         val close = Button(this).apply { text = "Закрыть"; setOnClickListener { closePanel() } }
+        modeBtn = Button(this).apply {
+            text = modeLabel()
+            setOnClickListener {
+                Prefs.setTextMode(this@OverlayService, !Prefs.isTextMode(this@OverlayService))
+                text = modeLabel()
+            }
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(ask, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -168,6 +177,7 @@ class OverlayService : Service() {
             }
             addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(200)))
             addView(input, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            addView(modeBtn, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             addView(row, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         panelParams = WindowManager.LayoutParams(
@@ -196,24 +206,62 @@ class OverlayService : Service() {
 
     // ---------- Логика ----------
 
+    private fun modeLabel() =
+        if (Prefs.isTextMode(this)) "Режим: 📝 только текст (OCR)" else "Режим: 📷 скриншот"
+
     private fun ask() {
-        val question = input.text.toString().trim().ifEmpty { "Что на экране? Объясни кратко." }
+        val typed = input.text.toString().trim()
         val key = Prefs.getKey(this)
         if (key.isBlank()) { answerView.text = "Нет API-ключа. Введи его в приложении."; return }
+        val textMode = Prefs.isTextMode(this)
 
         scope.launch {
             // Прячем оверлей, чтобы он не попал на скриншот
             if (panelAttached) { wm.removeView(panel); panelAttached = false }
             delay(450)
-            val jpeg = withContext(Dispatchers.Default) { capture?.grabJpeg() }
-            openPanel()
-            answerView.text = "Думаю…"
-            input.setText("")
-            answerView.text = try {
-                if (jpeg == null) "Не удалось получить скриншот. Попробуй ещё раз."
-                else GeminiClient.ask(key, question, jpeg)
-            } catch (e: Exception) {
-                "Ошибка: ${e.message}"
+
+            if (textMode) {
+                val bmp = withContext(Dispatchers.Default) { capture?.grabBitmap(2000) }
+                openPanel()
+                if (bmp == null) {
+                    answerView.text = "Не удалось получить скриншот. Попробуй ещё раз."
+                    return@launch
+                }
+                answerView.text = "Распознаю текст…"
+                input.setText("")
+                val res = runCatching { withContext(Dispatchers.Default) { recognizer.recognize(bmp) } }
+                bmp.recycle()
+                val ocr = res.getOrNull()
+                if (ocr == null) {
+                    answerView.text = "Ошибка OCR: ${res.exceptionOrNull()?.message}"
+                    return@launch
+                }
+                if (ocr.isBlank()) {
+                    answerView.text = "Текст на экране не найден."
+                    return@launch
+                }
+                answerView.text = "Думаю…"
+                val q = typed.ifEmpty {
+                    "Если в тексте есть вопрос или задание, ответь на него. Иначе кратко опиши, о чём текст."
+                }
+                val prompt = "Ниже текст, распознанный с экрана (OCR, возможны ошибки распознавания).\n\n" +
+                    "$ocr\n\nЗапрос пользователя: $q"
+                answerView.text = try {
+                    GeminiClient.ask(key, prompt, null)
+                } catch (e: Exception) {
+                    "Ошибка: ${e.message}"
+                }
+            } else {
+                val jpeg = withContext(Dispatchers.Default) { capture?.grabJpeg() }
+                openPanel()
+                answerView.text = "Думаю…"
+                input.setText("")
+                answerView.text = try {
+                    if (jpeg == null) "Не удалось получить скриншот. Попробуй ещё раз."
+                    else GeminiClient.ask(key, typed.ifEmpty { "Что на экране? Объясни кратко." }, jpeg)
+                } catch (e: Exception) {
+                    "Ошибка: ${e.message}"
+                }
             }
         }
     }
@@ -253,6 +301,7 @@ class OverlayService : Service() {
         if (panelAttached) runCatching { wm.removeView(panel) }
         if (::bubble.isInitialized) runCatching { wm.removeView(bubble) }
         capture?.release()
+        runCatching { recognizer.release() }
         projection?.stop()
         super.onDestroy()
     }
